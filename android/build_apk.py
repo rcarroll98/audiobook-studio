@@ -66,6 +66,7 @@ def main():
             apk.write(args.native_notices, 'assets/ThirdPartyNotices.txt')
         if (ROOT / 'LICENSE').is_file():
             apk.write(ROOT / 'LICENSE', 'assets/AudiobookStudio-LICENSE.txt')
+        apk.write(ROOT / 'web/cast-portraits.png', 'assets/cast-portraits.png')
     run(tools / 'zipalign.exe', '-f', '-P', '16', '4', unsigned, aligned)
 
     key = args.release_keystore or ANDROID / 'debug.jks'

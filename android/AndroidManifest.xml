@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="studio.audiobook.reader" android:versionCode="3" android:versionName="1.2.0">
+    package="studio.audiobook.reader" android:versionCode="4" android:versionName="1.3.0">
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="34" />
     <uses-permission android:name="android.permission.INTERNET" />
     <application android:label="Audiobook Studio" android:theme="@android:style/Theme.Material.Light.NoActionBar"

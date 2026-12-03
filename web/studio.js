@@ -191,7 +191,7 @@ function updateSelection() {
   byId('generate').disabled = !active || !count || loading || !options.ffmpeg;
   byId('generate').textContent = byId('start-at').value ? 'Schedule audiobook' : 'Generate audiobook';
   const note = !options.ffmpeg ? 'FFmpeg is required. Add it to PATH and restart the app.'
-    : !book ? 'Import an EPUB to begin.'
+    : !book ? 'Import a book to begin.'
       : !active ? 'Use New cast version for another narration.'
         : count ? `${count} ${count === 1 ? 'chapter' : 'chapters'} selected for narration.`
           : 'Select at least one chapter.';
@@ -619,7 +619,7 @@ async function importBook(file) {
   if (!file || loading || book?.status.state === 'running') return;
   loading = true;
   showError();
-  byId('upload-label').textContent = 'Reading EPUB…';
+  byId('upload-label').textContent = 'Reading book…';
   const form = new FormData();
   form.append('epub', file);
   try {
@@ -629,7 +629,7 @@ async function importBook(file) {
   } catch (error) {
     showError(error.message);
   } finally {
-    byId('upload-label').textContent = 'Choose an EPUB';
+    byId('upload-label').textContent = 'Choose an EPUB or PDF';
     byId('epub').value = '';
     loading = false;
     updateSelection();
@@ -798,6 +798,30 @@ async function pollPairing() {
   }
 }
 
+let inboxSnapshot = '';
+async function pollInbox() {
+  try {
+    const { books } = await request('/api/inbox');
+    const snapshot = JSON.stringify(books);
+    if (snapshot === inboxSnapshot) return;
+    inboxSnapshot = snapshot;
+    byId('device-inbox').hidden = !books.length;
+    byId('inbox-books').replaceChildren(...books.map(item => {
+      const row = document.createElement('li');
+      const link = document.createElement('a');
+      link.className = 'text-button';
+      link.href = '/?book=' + encodeURIComponent(item.id);
+      link.textContent = item.title;
+      row.append(link);
+      return row;
+    }));
+  } catch {
+    // Retry when the desktop service becomes available.
+  } finally {
+    setTimeout(pollInbox, 5000);
+  }
+}
+
 async function initialize() {
   try {
     Object.assign(options, await request('/api/options'));
@@ -814,6 +838,7 @@ async function initialize() {
       byId('pair-link').addEventListener('click', event => event.target.select());
       pollPairing();
     }
+    pollInbox();
     const id = new URLSearchParams(location.search).get('book') || localStorage.getItem('audiobook-studio-book');
     if (id && !book) showBook(await request(`/api/books/${id}`));
   } catch (error) {

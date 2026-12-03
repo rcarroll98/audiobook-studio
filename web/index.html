@@ -10,20 +10,24 @@
 <body>
   <header class="top"><div class="wrap top-inner"><a class="brand" href="/" aria-label="Audiobook Studio home"><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span> Audiobook Studio</a><span class="local">Runs on this PC</span></div></header>
   <main class="wrap">
-    <div class="intro"><h1>Turn books into<br class="desktop-break"> audiobooks.</h1><p>Import an EPUB, choose a Qwen voice, and export an audiobook you can take anywhere.</p></div>
+    <div class="intro"><h1>Turn books into<br class="desktop-break"> audiobooks.</h1><p>Import a book, choose a Qwen voice, and export an audiobook you can take anywhere.</p></div>
     <p id="error" class="error" role="alert" hidden></p>
     <div class="layout">
       <div class="stack">
         <section class="card" aria-labelledby="book-heading">
           <div class="section-heading"><div><h2 id="book-heading">Your book</h2><p>Review the reading order and choose which chapters to narrate.</p></div><button class="text-button" id="cast-sample" type="button" hidden>Try a cast sample</button></div>
-          <label class="drop" id="drop" for="epub"><span class="upload-icon" aria-hidden="true">＋</span><strong id="upload-label">Choose an EPUB</strong><span>or drop it here · up to 64 MB</span></label>
-          <input class="sr-only" id="epub" type="file" accept=".epub,application/epub+zip">
+          <label class="drop" id="drop" for="epub"><span class="upload-icon" aria-hidden="true">＋</span><strong id="upload-label">Choose an EPUB or PDF</strong><span>or drop it here · up to 64 MB</span></label>
+          <input class="sr-only" id="epub" type="file" accept=".epub,.pdf,application/epub+zip,application/pdf">
           <div id="book" hidden>
-            <div class="book-info"><div><h3 id="book-title"></h3><p id="book-detail"></p></div><div class="button-row"><button class="text-button" id="cast-version" type="button" hidden>New cast version</button><button class="text-button" id="replace" type="button">Replace EPUB</button></div></div>
+            <div class="book-info"><div><h3 id="book-title"></h3><p id="book-detail"></p></div><div class="button-row"><button class="text-button" id="cast-version" type="button" hidden>New cast version</button><button class="text-button" id="replace" type="button">Replace book</button></div></div>
             <a id="previous-version" class="text-button" hidden>Open previous version</a>
             <div class="chapter-tools"><span id="chapter-count"></span><button class="text-button" id="toggle-all" type="button">Deselect all</button></div>
             <div id="chapters" class="chapters"></div>
           </div>
+        </section>
+        <section class="card" id="device-inbox" aria-labelledby="inbox-heading" hidden>
+          <div class="section-heading"><div><h2 id="inbox-heading">Sent from Android</h2><p>Open a book to choose its narration settings.</p></div></div>
+          <ul id="inbox-books"></ul>
         </section>
         <section id="progress-card" class="card progress-card" aria-labelledby="output-heading" hidden>
           <div class="section-heading"><div><h2 id="output-heading">Audiobook output</h2><p id="status-message" role="status"></p></div><span id="percent" class="percent"></span></div>
@@ -57,7 +61,7 @@
           <label>Start time <span class="optional">optional</span><input id="start-at" type="datetime-local"><span class="hint">Leave blank to start now. Keep the PC awake and the studio open for a scheduled start.</span></label>
         </fieldset>
         <button class="primary generate" id="generate" type="submit" disabled>Generate audiobook</button>
-        <p class="form-note" id="form-note">Import an EPUB to begin.</p>
+        <p class="form-note" id="form-note">Import a book to begin.</p>
       </form>
       <section class="card pairing" id="pairing" hidden aria-labelledby="pair-heading">
         <h2 id="pair-heading">Pair with Android</h2>

@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import subprocess
+import uuid
 import wave
 import zipfile
 from functools import lru_cache
@@ -155,6 +156,32 @@ def write_chapter(sources, target):
 def ffmeta(text):
     text = ' '.join(text.split())
     return ''.join(('\\' if char in '\\=;#' else '') + char for char in text)
+
+
+def read_along_manifest(directory):
+    with zipfile.ZipFile(directory / 'chapters.zip') as archive:
+        manifest = json.loads(archive.read('manifest.json'))
+    for chapter in manifest['chapters']:
+        cues = (directory / chapter['audio']).with_suffix('.json')
+        if cues.is_file():
+            chapter['cues'] = json.loads(cues.read_text(encoding='utf-8'))
+    return manifest
+
+
+def refresh_read_along_archive(directory):
+    archive = directory / 'chapters.zip'
+    if not archive.is_file():
+        return
+    manifest = read_along_manifest(directory)
+    temporary = directory / f'chapters-{uuid.uuid4().hex}.tmp.zip'
+    try:
+        with zipfile.ZipFile(temporary, 'w') as bundle:
+            for chapter in manifest['chapters']:
+                bundle.write(directory / chapter['audio'], chapter['audio'])
+            bundle.writestr('manifest.json', json.dumps(manifest, ensure_ascii=False), compress_type=zipfile.ZIP_DEFLATED)
+        temporary.replace(archive)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def export_book(book, chapters, directory, cast=()):

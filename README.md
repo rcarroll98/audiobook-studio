@@ -1,6 +1,6 @@
 # Audiobook Studio
 
-Convert an EPUB to an audiobook on your own computer with Qwen3-TTS. Import an unencrypted EPUB, choose the chapters and voices, then export a chaptered M4B or an MP3 read-along bundle. The Studio runs at `127.0.0.1` and stores jobs locally.
+Convert an EPUB or PDF to an audiobook on your own computer with Qwen3-TTS. Choose the chapters and voices, then export a chaptered M4B or an MP3 read-along bundle. The Studio runs at `127.0.0.1` and stores jobs locally. PDF import uses selectable text and splits it into page tracks. Run OCR on scanned PDFs before importing them.
 
 ## Quick start on Windows
 
@@ -34,7 +34,7 @@ The reader follows the audio by passage and displays assigned characters. For En
 .\.venv\Scripts\python.exe align_words.py jobs/<job-id>
 ```
 
-Replace `<job-id>` with the job directory name. The reader picks up word timings from the updated chapter transcripts.
+Replace `<job-id>` with the job directory name. Once the English alignment model is installed, the desktop Studio also aligns new English renders automatically. The command updates the existing chapter transcripts and read-along ZIP.
 
 ## Scheduling and Android
 
@@ -44,9 +44,11 @@ The Windows dual-GPU adapter in `overnight.py` integrates with a separately inst
 
 Download the [Android APK from GitHub Releases](https://github.com/rcarroll98/audiobook-studio/releases). It runs on ARM64 devices with Android 9 or later. Open the APK on your device and follow Android's prompts to install it.
 
-The Android companion plays downloaded chapters offline, highlights the current passage, and remembers playback position. Copy a read-along ZIP to Android and choose **Import read-along ZIP**. For computer pairing, use a Tailcat link or a six-digit code on the same Wi-Fi and approve the request in Studio. Desktop pairing requires the Windows Tailcat bridge, the optional `pycryptodomex` package and the `--pair` flag.
+The Android companion plays downloaded chapters offline, highlights matched words and displays the active character's name and portrait when the book contains those details. It remembers the playback position. Copy a read-along ZIP to Android and choose **Import read-along ZIP**.
 
-Use the desktop Studio for EPUB conversion, Qwen voice and cast settings, scheduling, and exports. Word-level highlighting and on-screen character portraits are available in the web reader. The Android app plays the same generated voices from the exported chapter audio.
+For computer pairing, use a Tailcat link or a six-digit code on the same Wi-Fi and approve the request in Studio. Desktop pairing requires the Windows Tailcat bridge, the optional `pycryptodomex` package and the `--pair` flag. Once paired, choose **Send EPUB or PDF to PC** on Android and open the draft under **Sent from Android** in the desktop Studio. The PC handles narration, cast settings, scheduling and exports.
+
+Use **Browse PC library** on Android to download the finished book. **Sync read-along from PC** refreshes timing and cast data while retaining the downloaded audio and playback position. Update both the Android app and desktop Studio for sending files and syncing. For an audiobook downloaded with an older Android build, download it again to enable metadata syncing. Older ZIPs without word data still use passage highlighting.
 
 The Android source and build script are in [android/](android/). It needs a JDK, Android SDK Platform 35 and build tools, a Windows NDK, and the compiled Tailcat bridges from a compatible RetroHub checkout. Supply those paths with `--sdk`, `--ndk` and `--retro`. See `python android/build_apk.py --help` for development and release signing options. The GitHub APK uses a separate release signing key. Android requires matching signing keys for in-place upgrades, so an older development-signed build needs to be replaced before installing the GitHub APK. Export or keep copies of your read-along ZIPs before removing an earlier build.
 

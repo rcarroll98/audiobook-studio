@@ -5,6 +5,8 @@ import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.media.AudioAttributes;
 import android.media.MediaPlayer;
 import android.os.Bundle;
@@ -18,11 +20,13 @@ import android.text.TextPaint;
 import android.text.method.LinkMovementMethod;
 import android.text.style.BackgroundColorSpan;
 import android.text.style.ClickableSpan;
+import android.util.Base64;
 import android.view.View;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
@@ -34,10 +38,15 @@ import org.json.JSONObject;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Arrays;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -46,6 +55,7 @@ public final class ReaderActivity extends Activity {
     private static final int GREEN = 0xff0d503b;
     private static final int PAPER = 0xfff3f7f3;
     private static final int PICK_ZIP = 40;
+    private static final int PICK_DOCUMENT = 41;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private SharedPreferences preferences;
@@ -69,6 +79,27 @@ public final class ReaderActivity extends Activity {
     private int[] starts, ends, firstCharacters, lastCharacters;
     private int highlighted = -1;
     private final BackgroundColorSpan highlight = new BackgroundColorSpan(0xffccead7);
+    private final BackgroundColorSpan highlightEnd = new BackgroundColorSpan(0xffccead7);
+    private final BackgroundColorSpan wordHighlight = new BackgroundColorSpan(0xfff6d37a);
+    private final List<List<TimedWord>> words = new ArrayList<>();
+    private final List<String> speakers = new ArrayList<>();
+    private final Map<String, JSONObject> cast = new HashMap<>();
+    private final Map<String, Bitmap> portraits = new HashMap<>();
+    private LinearLayout speakerBadge;
+    private ImageView portraitView;
+    private TextView speakerName;
+    private String activeSpeaker = "";
+    private TimedWord activeWord;
+
+    private static final class TimedWord {
+        final int first, last, start, end;
+        TimedWord(int first, int last, int start, int end) {
+            this.first = first;
+            this.last = last;
+            this.start = start;
+            this.end = end;
+        }
+    }
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -135,6 +166,12 @@ public final class ReaderActivity extends Activity {
         page.addView(button("Pair with your PC", view -> pairingDialog()));
         if (!preferences.getString("token", "").isEmpty()) {
             page.addView(button("Browse PC library", view -> browseRemote()));
+            page.addView(button("Send EPUB or PDF to PC", view -> {
+                if (busy) return;
+                Intent document = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/epub+zip", "application/pdf"});
+                startActivityForResult(document, PICK_DOCUMENT);
+            }));
         }
         page.addView(text("On this device", 19, true));
         ScrollView scroll = new ScrollView(this);
@@ -161,6 +198,12 @@ public final class ReaderActivity extends Activity {
         super.onActivityResult(request, result, data);
         if (request == PICK_ZIP && result == RESULT_OK && data != null && data.getData() != null) {
             background("Importing book…", () -> BookFiles.importDocument(this, data.getData()), this::open);
+        }
+        if (request == PICK_DOCUMENT && result == RESULT_OK && data != null && data.getData() != null) {
+            String address = preferences.getString("address", "");
+            String token = preferences.getString("token", "");
+            background("Sending book to your PC…", () -> BookFiles.sendDocument(this, data.getData(), address, token),
+                    title -> message("Sent “" + title + "”. Open it under Sent from Android in the PC Studio."));
         }
     }
 
@@ -253,9 +296,9 @@ public final class ReaderActivity extends Activity {
             if (books.length() == 0) { message("The PC has no finished audiobooks yet."); return; }
             String[] titles = new String[books.length()];
             for (int index = 0; index < titles.length; index++) titles[index] = books.optJSONObject(index).optString("title");
-            new AlertDialog.Builder(this).setTitle("Download from PC").setItems(titles, (dialog, index) -> {
+            new AlertDialog.Builder(this).setTitle("Download or sync from PC").setItems(titles, (dialog, index) -> {
                 String id = books.optJSONObject(index).optString("id");
-                background("Downloading book for offline playback…", () -> BookFiles.download(this, address, token, id), this::open);
+                background("Syncing book from your PC…", () -> BookFiles.download(this, address, token, id), this::open);
             }).setNegativeButton("Cancel", null).show();
         });
     }
@@ -292,10 +335,22 @@ public final class ReaderActivity extends Activity {
     }
 
     private void showReader(File book, JSONObject data) {
+        rememberPosition();
+        releasePlayer();
         currentBook = book;
         chapters = data.optJSONArray("chapters");
         screen(data.optString("title", "Audiobook"));
         page.addView(button("Back to library", view -> showLibrary()));
+        String token = preferences.getString("token", "");
+        if (book.getName().startsWith("pc-") && !token.isEmpty()) {
+            page.addView(button("Sync read-along from PC", view -> {
+                String address = preferences.getString("address", "");
+                background("Syncing word timings and characters…", () -> {
+                    if (!BookFiles.sync(book, address, token)) throw new IOException("Update the PC Studio to sync read-along details.");
+                    return BookFiles.manifest(book);
+                }, refreshed -> showReader(book, refreshed));
+            }));
+        }
         chapterPicker = new Spinner(this, Spinner.MODE_DROPDOWN);
         String[] titles = new String[chapters.length()];
         for (int index = 0; index < titles.length; index++) titles[index] = chapters.optJSONObject(index).optString("title");
@@ -307,6 +362,19 @@ public final class ReaderActivity extends Activity {
         follow.setButtonTintList(ColorStateList.valueOf(GREEN));
         follow.setChecked(true);
         page.addView(follow);
+        loadCast(data.optJSONArray("cast"));
+        speakerBadge = new LinearLayout(this);
+        speakerBadge.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        portraitView = new ImageView(this);
+        portraitView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        portraitView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams portraitSize = new LinearLayout.LayoutParams(dp(38), dp(38));
+        portraitSize.setMarginEnd(dp(10));
+        speakerBadge.addView(portraitView, portraitSize);
+        speakerName = text("", 16, true);
+        speakerBadge.addView(speakerName);
+        speakerBadge.setVisibility(View.GONE);
+        page.addView(speakerBadge);
         textScroll = new ScrollView(this);
         narration = text("", 18, false);
         narration.setLineSpacing(dp(3), 1.15f);
@@ -398,6 +466,10 @@ public final class ReaderActivity extends Activity {
         firstCharacters = new int[size];
         lastCharacters = new int[size];
         highlighted = -1;
+        activeWord = null;
+        words.clear();
+        speakers.clear();
+        showSpeaker("");
         SpannableStringBuilder builder = new SpannableStringBuilder();
         for (int index = 0; index < size; index++) {
             JSONObject cue = cues.optJSONObject(index);
@@ -406,6 +478,8 @@ public final class ReaderActivity extends Activity {
             firstCharacters[index] = builder.length();
             builder.append(cue.optString("text"));
             lastCharacters[index] = builder.length();
+            words.add(cueWords(cue.optJSONArray("words"), firstCharacters[index], lastCharacters[index], starts[index], ends[index]));
+            speakers.add(cue.optString("character"));
             final int position = starts[index];
             builder.setSpan(new ClickableSpan() {
                 @Override public void onClick(View view) {
@@ -425,6 +499,79 @@ public final class ReaderActivity extends Activity {
         textScroll.scrollTo(0, 0);
     }
 
+    private static List<TimedWord> cueWords(JSONArray source, int first, int last, int start, int end) {
+        List<TimedWord> result = new ArrayList<>();
+        if (source == null) return result;
+        int previousEnd = start;
+        int previousOffset = first;
+        for (int i = 0; i < source.length(); i++) {
+            JSONArray word = source.optJSONArray(i);
+            if (word == null || word.length() != 4) continue;
+            int from = word.optInt(0, -1), to = word.optInt(1, -1);
+            int begin = word.optInt(2, -1), finish = word.optInt(3, -1);
+            if (from < previousOffset - first || to <= from || to > last - first
+                    || begin < previousEnd || finish <= begin || finish > end) continue;
+            result.add(new TimedWord(first + from, first + to, begin, finish));
+            previousEnd = finish;
+            previousOffset = first + to;
+        }
+        return result;
+    }
+
+    private void loadCast(JSONArray source) {
+        cast.clear();
+        portraits.clear();
+        activeSpeaker = "";
+        if (source == null) return;
+        for (int i = 0; i < Math.min(12, source.length()); i++) {
+            JSONObject profile = source.optJSONObject(i);
+            if (profile != null && !profile.optString("id").isEmpty() && !profile.optString("name").isEmpty()) {
+                cast.put(profile.optString("id"), profile);
+            }
+        }
+    }
+
+    private Bitmap portrait(JSONObject profile) {
+        String photo = profile.optString("photo");
+        String prefix = "data:image/jpeg;base64,";
+        if (photo.startsWith(prefix) && photo.length() <= 160000) {
+            try {
+                byte[] data = Base64.decode(photo.substring(prefix.length()), Base64.DEFAULT);
+                BitmapFactory.Options limits = new BitmapFactory.Options();
+                limits.inJustDecodeBounds = true;
+                BitmapFactory.decodeByteArray(data, 0, data.length, limits);
+                if (limits.outWidth > 0 && limits.outHeight > 0 && limits.outWidth <= 1024 && limits.outHeight <= 1024) {
+                    return BitmapFactory.decodeByteArray(data, 0, data.length);
+                }
+            } catch (IllegalArgumentException ignored) {
+                // Try the preset if the uploaded picture is unreadable.
+            }
+        }
+        int index = Arrays.asList("alex", "maya", "sam", "nina").indexOf(profile.optString("portrait"));
+        if (index < 0) return null;
+        try (InputStream input = getAssets().open("cast-portraits.png")) {
+            Bitmap sheet = BitmapFactory.decodeStream(input);
+            if (sheet == null) return null;
+            int width = sheet.getWidth() / 2, height = sheet.getHeight() / 2;
+            return Bitmap.createBitmap(sheet, (index % 2) * width, (index / 2) * height, width, height);
+        } catch (IOException ignored) {
+            return null;
+        }
+    }
+
+    private void showSpeaker(String id) {
+        if (id.equals(activeSpeaker)) return;
+        activeSpeaker = id;
+        JSONObject profile = cast.get(id);
+        speakerBadge.setVisibility(profile == null ? View.GONE : View.VISIBLE);
+        if (profile == null) return;
+        if (!portraits.containsKey(id)) portraits.put(id, portrait(profile));
+        Bitmap image = portraits.get(id);
+        portraitView.setImageBitmap(image);
+        portraitView.setVisibility(image == null ? View.GONE : View.VISIBLE);
+        speakerName.setText(profile.optString("name"));
+    }
+
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             if (!ready || player == null) return;
@@ -434,21 +581,41 @@ public final class ReaderActivity extends Activity {
             int cue = Arrays.binarySearch(starts, position);
             if (cue < 0) cue = -cue - 2;
             if (cue >= 0 && position >= ends[cue]) cue = -1;
-            if (cue != highlighted) {
-                transcript.removeSpan(highlight);
-                highlighted = cue;
-                if (cue >= 0) {
-                    int offset = firstCharacters[cue];
-                    transcript.setSpan(highlight, offset, lastCharacters[cue], Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
-                    if (follow.isChecked() && narration.getLayout() != null) {
-                        int line = narration.getLayout().getLineForOffset(offset);
-                        textScroll.smoothScrollTo(0, narration.getLayout().getLineTop(line) - textScroll.getHeight() / 3);
-                    }
-                }
+            TimedWord current = null;
+            if (cue >= 0) for (TimedWord word : words.get(cue)) {
+                if (word.start > position) break;
+                if (position < word.end) { current = word; break; }
             }
-            handler.postDelayed(this, 180);
+            if (cue != highlighted || current != activeWord) updateHighlight(cue, current);
+            handler.postDelayed(this, player.isPlaying() ? 50 : 180);
         }
     };
+
+    private void updateHighlight(int cue, TimedWord word) {
+        boolean changedCue = cue != highlighted;
+        highlighted = cue;
+        activeWord = word;
+        transcript.removeSpan(highlight);
+        transcript.removeSpan(highlightEnd);
+        transcript.removeSpan(wordHighlight);
+        showSpeaker(cue < 0 ? "" : speakers.get(cue));
+        if (cue < 0) return;
+        int first = firstCharacters[cue], last = lastCharacters[cue];
+        if (word == null) {
+            transcript.setSpan(highlight, first, last, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+        } else {
+            if (first < word.first) transcript.setSpan(highlight, first, word.first, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+            transcript.setSpan(wordHighlight, word.first, word.last, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+            if (word.last < last) transcript.setSpan(highlightEnd, word.last, last, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        if (follow.isChecked() && narration.getLayout() != null) {
+            android.text.Layout layout = narration.getLayout();
+            int line = layout.getLineForOffset(word == null ? first : word.first);
+            int top = layout.getLineTop(line), bottom = layout.getLineBottom(line);
+            int scroll = textScroll.getScrollY(), height = textScroll.getHeight();
+            if (changedCue || top < scroll || bottom > scroll + height) textScroll.smoothScrollTo(0, top - height / 3);
+        }
+    }
 
     private static String clock(int milliseconds) {
         int seconds = milliseconds / 1000;

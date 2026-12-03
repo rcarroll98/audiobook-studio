@@ -78,25 +78,34 @@ final class Tailcat {
     }
 
     static JSONObject getJson(String address, String path, String token, JSONObject payload) throws Exception {
+        return getJson(address, path, token, payload, false);
+    }
+
+    static JSONObject getJson(String address, String path, String token, JSONObject payload, boolean optional) throws Exception {
         HttpURLConnection connection = open(address, path, token, payload);
         try {
             int status = connection.getResponseCode();
+            if (optional && status == 404) return null;
             if (status != 200 && status != 202) {
                 if (status == 401) throw new IOException("This device needs a new pairing link.");
                 if (status == 403) throw new IOException("The pairing link expired, was declined, or is already in use.");
                 throw new IOException("The PC returned HTTP " + status + ".");
             }
-            try (InputStream input = connection.getInputStream(); ByteArrayOutputStream output = new ByteArrayOutputStream()) {
-                byte[] data = new byte[8192];
-                int count;
-                while ((count = input.read(data)) != -1) {
-                    if (output.size() + count > 24 * 1024 * 1024) throw new IOException("The PC library is too large.");
-                    output.write(data, 0, count);
-                }
-                return new JSONObject(new String(output.toByteArray(), StandardCharsets.UTF_8));
-            }
+            return readJson(connection.getInputStream(), 24 * 1024 * 1024);
         } finally {
             connection.disconnect();
+        }
+    }
+
+    static JSONObject readJson(InputStream input, int limit) throws Exception {
+        try (InputStream source = input; ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            byte[] data = new byte[8192];
+            int count;
+            while ((count = source.read(data)) != -1) {
+                if (output.size() + count > limit) throw new IOException("The PC response is too large.");
+                output.write(data, 0, count);
+            }
+            return new JSONObject(new String(output.toByteArray(), StandardCharsets.UTF_8));
         }
     }
 

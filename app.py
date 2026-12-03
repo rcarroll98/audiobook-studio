@@ -12,18 +12,22 @@ from email.parser import BytesParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 from pathlib import Path
-from urllib.parse import parse_qs, quote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from epub_book import load_epub
 from cast import PRESETS, parse_cast
-from narration import LANGUAGES, MODELS, SPEAKERS, render_book
+from narration import LANGUAGES, MODELS, SPEAKERS, read_along_manifest, render_book
 from pairing import Pairing
+from pdf_book import load_pdf
 
 
 ROOT = Path(__file__).resolve().parent
 JOBS = Path(os.environ.get('AUDIOBOOK_JOBS', ROOT / 'jobs')).resolve()
 WORKER = threading.Lock()
 STATE = threading.RLock()
+BOOK_LIMIT = 64 * 1024**2
+BOOK_MIME = {'application/epub+zip': ('book.epub', load_epub), 'application/pdf': ('book.pdf', load_pdf)}
+INBOX_UPLOAD = threading.Lock()
 STATIC = {'/': ('index.html', 'text/html; charset=utf-8'),
           '/style.css': ('style.css', 'text/css; charset=utf-8'),
           '/studio.js': ('studio.js', 'text/javascript; charset=utf-8'),
@@ -52,6 +56,14 @@ def windows_file_busy(error):
 
 def read(path):
     return json.loads(path.read_text(encoding='utf-8'))
+
+
+def load_book(content, filename):
+    suffix = Path(filename).suffix.lower()
+    for default, loader in BOOK_MIME.values():
+        if suffix == Path(default).suffix:
+            return loader(BytesIO(content), filename)
+    raise ValueError('Choose an EPUB or a PDF file.')
 
 
 def job_status(directory):
@@ -84,7 +96,18 @@ def worker(directory, book, settings):
 
     try:
         render_book(book, directory, settings, report)
-        update(state='complete', message='Audiobook ready')
+        message = 'Audiobook ready'
+        language = settings['language']
+        wants_alignment = language == 'English' or (language == 'Auto' and book['language'].lower().split('-')[0] == 'en')
+        if wants_alignment and (ROOT / '.studio-align-model' / 'model.bin').is_file():
+            update(message='Matching spoken words', total=progress['total'])
+            try:
+                from align_words import align_directory
+                align_directory(directory)
+            except Exception as exc:
+                print(f'Word alignment skipped: {exc}', flush=True)
+                message = 'Audiobook ready with passage highlighting'
+        update(state='complete', message=message)
     except Exception as exc:
         update(state='failed', message=str(exc)[:1200] or type(exc).__name__)
     finally:
@@ -165,6 +188,19 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/options':
             self.json({'models': MODELS, 'speakers': SPEAKERS, 'languages': LANGUAGES,
                        'ffmpeg': bool(shutil.which('ffmpeg')), 'pairing': hasattr(self.server, 'pair'), 'presets': PRESETS})
+            return
+        if path == '/api/inbox':
+            if self.headers.get('Host') not in {f'127.0.0.1:{self.server.server_port}', f'localhost:{self.server.server_port}'}:
+                self.json({'error': 'Open the desktop studio on localhost.'}, 403)
+                return
+            drafts = []
+            for item in JOBS.glob('*/book.json'):
+                if not re.fullmatch(r'[0-9a-f]{32}', item.parent.name) or job_status(item.parent)['state'] != 'ready':
+                    continue
+                book = read(item)
+                if book.get('mobile_upload'):
+                    drafts.append((item.stat().st_mtime, {'id': item.parent.name, 'title': book['title']}))
+            self.json({'books': [book for _, book in sorted(drafts, key=lambda item: item[0], reverse=True)]})
             return
         if path == '/api/pairing' and hasattr(self.server, 'pair'):
             if self.headers.get('Host') not in {f'127.0.0.1:{self.server.server_port}', f'localhost:{self.server.server_port}'}:
@@ -306,19 +342,21 @@ class Handler(BaseHTTPRequestHandler):
             self.json({'error': str(exc)}, 400)
 
     def import_book(self):
-        upload = self.form(64 * 1024**2).get('epub')
-        if upload is None or not (upload.get_filename() or '').lower().endswith('.epub'):
-            raise ValueError('Choose an EPUB file.')
-        book = load_epub(BytesIO(upload.get_payload(decode=True)), upload.get_filename())
-        self.create_book(book)
+        upload = self.form(BOOK_LIMIT + 65536).get('epub')
+        if upload is None or not upload.get_filename():
+            raise ValueError('Choose an EPUB or a PDF file.')
+        content = upload.get_payload(decode=True)
+        if len(content) > BOOK_LIMIT:
+            raise ValueError('Choose a book no larger than 64 MB.')
+        self.create_book(load_book(content, upload.get_filename()))
 
-    def create_book(self, book, selected=None):
+    def create_book(self, book, selected=None, summary=False):
         directory = JOBS / uuid.uuid4().hex
         directory.mkdir()
         save(directory / 'book.json', book)
         if selected:
             save(directory / 'status.json', {'state': 'ready', 'completed': 0, 'total': 0, 'finished': [], 'selected': selected})
-        self.json(public_book(directory, book), 201)
+        self.json({'id': directory.name, 'title': book['title']} if summary else public_book(directory, book), 201)
 
     def start_job(self, directory, resume):
         form = self.form(48 * 1024**2)
@@ -409,6 +447,9 @@ class PairingHandler(Handler):
         pass
 
     def do_POST(self):
+        if self.path == '/inbox':
+            self.upload_book()
+            return
         if self.path not in {'/pair', '/pair/result'}:
             self.json({'error': 'Unknown pairing endpoint.'}, 404)
             return
@@ -434,6 +475,36 @@ class PairingHandler(Handler):
         except (ValueError, UnicodeError) as exc:
             self.json({'error': str(exc)}, 400)
 
+    def upload_book(self):
+        if not self.server.pairing.authorized(self.headers.get('Authorization', '')):
+            self.json({'error': 'Pair this device again in Audiobook Studio.'}, 401)
+            return
+        if not INBOX_UPLOAD.acquire(blocking=False):
+            self.json({'error': 'The PC is receiving another book. Try again shortly.'}, 409)
+            return
+        try:
+            media = self.headers.get('Content-Type', '').strip().lower()
+            if media not in BOOK_MIME or self.headers.get('Transfer-Encoding'):
+                raise ValueError('Choose an EPUB or a PDF file.')
+            length = int(self.headers.get('Content-Length', '0'))
+            if not 0 < length <= BOOK_LIMIT:
+                raise ValueError('Choose a book no larger than 64 MB.')
+            default, _ = BOOK_MIME[media]
+            name = unquote(self.headers.get('X-Book-Name', ''))[:256]
+            name = name.replace('\\', '/').rsplit('/', 1)[-1]
+            if Path(name).suffix.lower() != Path(default).suffix or not name.isprintable():
+                name = default
+            data = self.rfile.read(length)
+            if len(data) != length:
+                raise ValueError('The upload was interrupted. Send the book again.')
+            book = load_book(data, name)
+            book['mobile_upload'] = True
+            self.create_book(book, summary=True)
+        except (ValueError, UnicodeError) as exc:
+            self.json({'error': str(exc)}, 400)
+        finally:
+            INBOX_UPLOAD.release()
+
     def do_GET(self):
         if not self.server.pairing.authorized(self.headers.get('Authorization', '')):
             self.json({'error': 'Pair this device again in Audiobook Studio.'}, 401)
@@ -451,12 +522,15 @@ class PairingHandler(Handler):
                                 'bytes': archive.stat().st_size})
             self.json({'books': sorted(library, key=lambda book: book['title'].casefold())})
             return
-        match = re.fullmatch(r'/?library/([0-9a-f]{32})/chapters\.zip', path)
+        match = re.fullmatch(r'/?library/([0-9a-f]{32})/(chapters\.zip|manifest\.json)', path)
         if match:
             directory = JOBS / match[1]
             archive = directory / 'chapters.zip'
             if archive.is_file() and job_status(directory)['state'] == 'complete':
-                self.send_audio(archive, 'application/zip', None)
+                if match[2] == 'manifest.json':
+                    self.json(read_along_manifest(directory))
+                else:
+                    self.send_audio(archive, 'application/zip', None)
                 return
         self.json({'error': 'Book not found.'}, 404)
 
@@ -464,7 +538,7 @@ class PairingHandler(Handler):
 def main():
     parser = argparse.ArgumentParser(description='Run the local EPUB audiobook studio.')
     parser.add_argument('--port', type=int, default=8765)
-    parser.add_argument('--pair', action='store_true', help='Enable the read-only Android pairing service.')
+    parser.add_argument('--pair', action='store_true', help='Enable Android pairing and book transfer.')
     parser.add_argument('--open', action='store_true', help='Open the studio in your default browser.')
     args = parser.parse_args()
     JOBS.mkdir(parents=True, exist_ok=True)

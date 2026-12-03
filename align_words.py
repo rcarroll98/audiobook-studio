@@ -10,6 +10,7 @@ from difflib import SequenceMatcher
 from pathlib import Path
 
 from app import ROOT, save, windows_file_busy
+from narration import refresh_read_along_archive
 
 
 WORDS = re.compile(r"[^\W_]+(?:[’'][^\W_]+)*")
@@ -78,23 +79,19 @@ def align_track(audio, model, ffmpeg):
         print(f'{audio.stem}: {index}/{len(cues)} passages processed', flush=True)
 
 
-def main():
-    parser = argparse.ArgumentParser(description='Add recognized word timings to existing English audiobook audio.')
-    parser.add_argument('directory', type=Path)
-    parser.add_argument('--track', help='Process only this MP3 filename.')
-    args = parser.parse_args()
-    config = args.directory / 'configuration.json'
+def align_directory(directory, track=None):
+    config = directory / 'configuration.json'
     ffmpeg = json.loads(config.read_text(encoding='utf-8'))['ffmpeg'] if config.exists() else 'ffmpeg'
     sys.path.insert(0, str(ROOT / '.studio-align-deps'))
     from faster_whisper import WhisperModel
 
     model = WhisperModel(str(ROOT / '.studio-align-model'), device='cpu', compute_type='int8',
                          cpu_threads=min(os.cpu_count() or 4, 8), local_files_only=True)
-    tracks = sorted(path for path in args.directory.glob('*.mp3') if path.with_suffix('.json').exists()
-                    and (not args.track or path.name == args.track))
+    tracks = sorted(path for path in directory.glob('*.mp3') if path.with_suffix('.json').exists()
+                    and (not track or path.name == track))
     tracks.sort(key=lambda path: not path.name.startswith('opening-preview'))
     if not tracks:
-        parser.error('No finished audio with matching transcripts was found.')
+        raise ValueError('No finished audio with matching transcripts was found.')
     for audio in tracks:
         for attempt in range(3):
             try:
@@ -104,6 +101,22 @@ def main():
                 if attempt == 2 or not windows_file_busy(error):
                     raise
                 time.sleep(1)
+    for attempt in range(3):
+        try:
+            refresh_read_along_archive(directory)
+            break
+        except OSError as error:
+            if attempt == 2 or not windows_file_busy(error):
+                raise
+            time.sleep(1)
+
+
+def main():
+    parser = argparse.ArgumentParser(description='Add recognized word timings to existing English audiobook audio.')
+    parser.add_argument('directory', type=Path)
+    parser.add_argument('--track', help='Process only this MP3 filename.')
+    args = parser.parse_args()
+    align_directory(args.directory, args.track)
 
 
 if __name__ == '__main__':
