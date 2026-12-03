@@ -19,7 +19,13 @@ def main():
     parser.add_argument('--retro', type=Path, default=Path.home() / 'dev' / 'retro')
     parser.add_argument('--sdk', type=Path, default=ANDROID / '.sdk')
     parser.add_argument('--ndk', type=Path)
+    parser.add_argument('--release-keystore', type=Path, help='Sign with the release key and read its password from AUDIOBOOK_APK_STORE_PASSWORD.')
+    parser.add_argument('--native-notices', type=Path, help='Third-party notices for the compiled Tailcat bridge.')
     args = parser.parse_args()
+    if args.release_keystore and (not args.release_keystore.is_file() or not os.environ.get('AUDIOBOOK_APK_STORE_PASSWORD')):
+        parser.error('Release signing requires an existing keystore and AUDIOBOOK_APK_STORE_PASSWORD.')
+    if args.release_keystore and (not args.native_notices or not args.native_notices.is_file()):
+        parser.error('Supply the compiled Tailcat bridge notices for a release build.')
     retro = args.retro.resolve()
     sdk = args.sdk.resolve()
     ndk = (args.ndk or retro / 'native/build/android-tools/ndk-extracted/android-ndk-r29').resolve()
@@ -56,15 +62,20 @@ def main():
         for path in (android_lib, jni):
             apk.write(path, 'lib/arm64-v8a/' + path.name)
         apk.write(license_file, 'assets/Tailcat-LICENSE.txt')
+        if args.native_notices:
+            apk.write(args.native_notices, 'assets/ThirdPartyNotices.txt')
+        if (ROOT / 'LICENSE').is_file():
+            apk.write(ROOT / 'LICENSE', 'assets/AudiobookStudio-LICENSE.txt')
     run(tools / 'zipalign.exe', '-f', '-P', '16', '4', unsigned, aligned)
 
-    key = ANDROID / 'debug.jks'
-    if not key.exists():
+    key = args.release_keystore or ANDROID / 'debug.jks'
+    if not args.release_keystore and not key.exists():
         run('keytool', '-genkeypair', '-keystore', key, '-storepass', 'android', '-keypass', 'android', '-alias', 'audiobook',
             '-keyalg', 'RSA', '-keysize', '2048', '-validity', '10000', '-dname', 'CN=Audiobook Studio Development')
     apk = ROOT / 'Audiobook Studio.apk'
     signer = ('java', '-jar', tools / 'lib/apksigner.jar')
-    run(*signer, 'sign', '--ks', key, '--ks-pass', 'pass:android', '--ks-key-alias', 'audiobook', '--out', apk, aligned)
+    password = 'env:AUDIOBOOK_APK_STORE_PASSWORD' if args.release_keystore else 'pass:android'
+    run(*signer, 'sign', '--ks', key, '--ks-pass', password, '--ks-key-alias', 'audiobook', '--out', apk, aligned)
     run(*signer, 'verify', '--verbose', apk)
     run(tools / 'zipalign.exe', '-c', '-P', '16', '4', apk)
     apk.with_suffix('.apk.idsig').unlink(missing_ok=True)

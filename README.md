@@ -42,9 +42,13 @@ Set **Start time** for a later conversion. Keep Studio running and the computer 
 
 The Windows dual-GPU adapter in `overnight.py` integrates with a separately installed GPU Job Scheduler and local NVIDIA and AMD Python environments. It was configured for the RTX 3060 and RX 9060 XT. See the paths and worker settings at the top of the script when adapting it to a different installation.
 
-The Android companion reads chapter audio and transcripts from a read-along ZIP. Copy the ZIP to a device and choose **Import read-along ZIP**. For computer pairing, use a Tailcat link or a six-digit code on the same Wi-Fi and approve the request in Studio. Desktop pairing requires the Windows Tailcat bridge, the optional `pycryptodomex` package and the `--pair` flag.
+Download the [Android APK from GitHub Releases](https://github.com/rcarroll98/audiobook-studio/releases). It runs on ARM64 devices with Android 9 or later. Open the APK on your device and follow Android's prompts to install it.
 
-The Android source and build script are in [android/](android/). The current Windows build script targets ARM64 and Android 9 or later. It needs a JDK, Android SDK Platform 35 and build tools, a Windows NDK, and the compiled Tailcat bridges from a compatible RetroHub checkout. Supply those paths with `--sdk`, `--ndk` and `--retro`; see `python android/build_apk.py --help`. The script builds a development-signed APK with a locally generated key.
+The Android companion plays downloaded chapters offline, highlights the current passage, and remembers playback position. Copy a read-along ZIP to Android and choose **Import read-along ZIP**. For computer pairing, use a Tailcat link or a six-digit code on the same Wi-Fi and approve the request in Studio. Desktop pairing requires the Windows Tailcat bridge, the optional `pycryptodomex` package and the `--pair` flag.
+
+Use the desktop Studio for EPUB conversion, Qwen voice and cast settings, scheduling, and exports. Word-level highlighting and on-screen character portraits are available in the web reader. The Android app plays the same generated voices from the exported chapter audio.
+
+The Android source and build script are in [android/](android/). It needs a JDK, Android SDK Platform 35 and build tools, a Windows NDK, and the compiled Tailcat bridges from a compatible RetroHub checkout. Supply those paths with `--sdk`, `--ndk` and `--retro`. See `python android/build_apk.py --help` for development and release signing options. The GitHub APK uses a separate release signing key. Android requires matching signing keys for in-place upgrades, so an older development-signed build needs to be replaced before installing the GitHub APK. Export or keep copies of your read-along ZIPs before removing an earlier build.
 
 ## License and project files
 
