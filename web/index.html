@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Audiobook Studio</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/studio.js" defer></script>
+</head>
+<body>
+  <header class="top"><div class="wrap top-inner"><a class="brand" href="/" aria-label="Audiobook Studio home"><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span> Audiobook Studio</a><span class="local">Runs on this PC</span></div></header>
+  <main class="wrap">
+    <div class="intro"><h1>Turn books into<br class="desktop-break"> audiobooks.</h1><p>Import an EPUB, choose a Qwen voice, and export an audiobook you can take anywhere.</p></div>
+    <p id="error" class="error" role="alert" hidden></p>
+    <div class="layout">
+      <div class="stack">
+        <section class="card" aria-labelledby="book-heading">
+          <div class="section-heading"><div><h2 id="book-heading">Your book</h2><p>Review the reading order and choose which chapters to narrate.</p></div><button class="text-button" id="cast-sample" type="button" hidden>Try a cast sample</button></div>
+          <label class="drop" id="drop" for="epub"><span class="upload-icon" aria-hidden="true">＋</span><strong id="upload-label">Choose an EPUB</strong><span>or drop it here · up to 64 MB</span></label>
+          <input class="sr-only" id="epub" type="file" accept=".epub,application/epub+zip">
+          <div id="book" hidden>
+            <div class="book-info"><div><h3 id="book-title"></h3><p id="book-detail"></p></div><div class="button-row"><button class="text-button" id="cast-version" type="button" hidden>New cast version</button><button class="text-button" id="replace" type="button">Replace EPUB</button></div></div>
+            <a id="previous-version" class="text-button" hidden>Open previous version</a>
+            <div class="chapter-tools"><span id="chapter-count"></span><button class="text-button" id="toggle-all" type="button">Deselect all</button></div>
+            <div id="chapters" class="chapters"></div>
+          </div>
+        </section>
+        <section id="progress-card" class="card progress-card" aria-labelledby="output-heading" hidden>
+          <div class="section-heading"><div><h2 id="output-heading">Audiobook output</h2><p id="status-message" role="status"></p></div><span id="percent" class="percent"></span></div>
+          <progress id="progress" max="100" value="0" aria-label="Narration progress"></progress>
+          <p id="gpu-progress" class="form-note" hidden></p>
+          <div id="opening-preview" class="chapter" hidden><h3>Chapter 1 opening preview</h3></div>
+          <div id="downloads" class="button-row" hidden><a class="primary" id="m4b">Download M4B</a><a class="secondary" id="mp3">Download read-along ZIP</a></div>
+          <button class="secondary" id="resume" type="button" hidden>Resume narration</button>
+          <button class="secondary" id="cancel-schedule" type="button" hidden>Cancel schedule</button>
+        </section>
+      </div>
+      <div class="side-stack">
+      <form class="card settings" id="settings" aria-labelledby="voice-heading">
+        <div class="section-heading"><div><h2 id="voice-heading">Narration settings</h2><p>Qwen3-TTS runs directly on your machine.</p></div></div>
+        <fieldset id="settings-fields">
+          <label>Voice mode<select id="mode"><option value="custom">Built-in speaker</option><option value="clone">Clone a reference voice</option><option value="design">Describe a voice</option></select></label>
+          <div class="field-pair"><label id="speaker-field">Speaker<select id="speaker"><option>Ryan</option></select></label><label>Language<select id="language"><option>Auto</option></select></label></div>
+          <div id="clone-fields" class="form-stack" hidden><label>Reference clip<input id="reference" type="file" accept=".wav,.mp3"></label><label>Reference transcript <span class="optional">optional</span><textarea id="transcript" rows="2" placeholder="What is said in the clip?"></textarea></label></div>
+          <label id="style-field" hidden>Voice description<textarea id="voice-style" rows="3" placeholder="A warm narrator with a measured pace"></textarea></label>
+          <details class="options" id="cast-editor" hidden><summary>Characters</summary><div class="form-stack details-body">
+            <p class="hint">Add a ready-made character or create your own. Match names to the text. The narrator reads passages without a clear speaker.</p>
+            <div class="cast-presets" id="cast-presets"></div>
+            <div class="form-stack" id="cast-list"></div>
+            <button class="text-button" id="cast-add" type="button">Add custom character</button>
+          </div></details>
+          <details class="options"><summary>Model and audio options</summary><div class="form-stack details-body">
+            <label>Local model folder or cached model ID<input id="model" type="text" spellcheck="false" autocomplete="off"></label>
+            <label>Chunk length in characters<input id="chunk-size" type="number" min="120" max="600" step="1" value="240"></label>
+            <label>Intro clip <span class="optional">optional</span><input id="intro-audio" type="file" accept=".wav,.mp3"><span class="hint">Add a WAV or MP3, such as a clip exported from Stable Audio.</span></label>
+          </div></details>
+          <label>Start time <span class="optional">optional</span><input id="start-at" type="datetime-local"><span class="hint">Leave blank to start now. Keep the PC awake and the studio open for a scheduled start.</span></label>
+        </fieldset>
+        <button class="primary generate" id="generate" type="submit" disabled>Generate audiobook</button>
+        <p class="form-note" id="form-note">Import an EPUB to begin.</p>
+      </form>
+      <section class="card pairing" id="pairing" hidden aria-labelledby="pair-heading">
+        <h2 id="pair-heading">Pair with Android</h2>
+        <p>Use a six-digit code on the same Wi-Fi or a Tailcat link across networks. Approve the device here within two minutes.</p>
+        <div class="button-row"><button id="new-code" class="primary" type="button">Show six-digit code</button><button id="new-invite" class="secondary" type="button">Create pairing link</button></div>
+        <p id="pair-status" role="status" hidden></p>
+        <p id="nearby-code" class="nearby-code" hidden></p>
+        <label id="pair-link-label" hidden>Pairing link<input id="pair-link" class="pair-value" type="text" readonly></label>
+        <div id="pending-pair" class="button-row" hidden><button id="accept-pair" class="primary" type="button">Accept device</button><button id="decline-pair" class="secondary" type="button">Decline</button></div>
+        <div id="paired-devices"></div>
+      </section>
+      </div>
+    </div>
+  </main>
+  <dialog id="reading-room" aria-labelledby="reading-title">
+    <div class="reading-toolbar">
+      <button type="button" id="reading-close">Back to studio</button>
+      <label class="reading-chapter-label">Chapter <select id="reading-chapter"></select></label>
+      <label class="reading-follow"><input id="reading-follow" type="checkbox" checked> Follow audio</label>
+    </div>
+    <header class="reading-header"><p id="reading-book"></p><h2 id="reading-title"></h2><p id="reading-sync"></p><div id="reading-character" class="reading-character" hidden></div></header>
+    <div class="reading-content" id="reading-text" tabindex="0" aria-label="Chapter text"></div>
+    <footer class="reading-transport">
+      <div class="reading-pages">
+        <button type="button" id="reading-previous">Previous page</button>
+        <span id="reading-page"></span>
+        <button type="button" id="reading-next">Next page</button>
+      </div>
+      <p id="reading-remaining" class="reading-remaining" hidden></p>
+      <audio id="reading-audio" controls preload="metadata" aria-label="Narration playback"></audio>
+      <div class="reading-tools">
+        <button type="button" id="reading-back">−15 seconds</button><button type="button" id="reading-forward">+30 seconds</button>
+        <label>Speed <select id="reading-speed"><option value="0.75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select></label>
+        <label>Sleep <select id="reading-sleep"><option value="0">Off</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">60 min</option></select></label>
+        <button type="button" id="reading-save">Save bookmark</button><button type="button" id="reading-jump" disabled>Go to bookmark</button>
+      </div>
+    </footer>
+  </dialog>
+</body>
+</html>
